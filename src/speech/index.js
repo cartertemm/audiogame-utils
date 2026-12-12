@@ -18,11 +18,12 @@ export const MODE_NATIVE = 'native';
 
 const VALID_MODES = new Set([MODE_ARIA, MODE_TTS, MODE_BOTH, MODE_NATIVE]);
 
-// Screen readers often read a live region after echoing the pressed key, so
-// each message stays until the next one replaces it or HOLD_MS passes.
-// Repeating the message in the region empties it first, then writes it again
-// two animation frames later, so the browser reports the empty state as its own
-// change. Frames stop in a hidden tab, hence the fallback time.
+// Hold each message until the next one replaces it or HOLD_MS passes. Screen
+// readers often get to the region after echoing the key that was pressed, and
+// clearing it any sooner means they find it empty.
+// To repeat the same message we empty the region and write it back two
+// animation frames later. One frame isn't always enough for the browser to
+// notice the region was empty. Frames stop in a hidden tab, hence the fallback time.
 const HOLD_MS = 4000;
 const REWRITE_FRAMES = 2;
 const REWRITE_FALLBACK_MS = 250;
