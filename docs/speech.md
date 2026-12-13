@@ -36,7 +36,7 @@ speech.speak('Score: 3 to 2')
 speech.speak('Goal!', true)
 ```
 
-ARIA mode writes normal messages to a polite live region. Interrupted messages use an assertive live region. The regions are visually hidden with inline styles and are created automatically on the first ARIA announcement. Call `init()` to create them earlier.
+ARIA mode writes normal messages to a polite live region. Interrupted messages use an assertive live region. Each message stays in its region until the next one replaces it, or for 4 seconds. Screen readers often read the region late, after echoing the key that was pressed, and the hold makes sure the text is still there. Speaking the same text twice in a row empties the region and writes the text back two animation frames later. The screen reader sees a new change and announces it again. The regions are visually hidden with inline styles and are created automatically on the first ARIA announcement. Call `init()` to create them earlier.
 
 TTS mode creates a `SpeechSynthesisUtterance`. An interrupted message cancels queued speech before it is spoken. Both mode performs the ARIA and TTS operations together.
 

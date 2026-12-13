@@ -18,11 +18,15 @@ export const MODE_NATIVE = 'native';
 
 const VALID_MODES = new Set([MODE_ARIA, MODE_TTS, MODE_BOTH, MODE_NATIVE]);
 
-// Clear the live region after each announcement so repeating the same message
-// triggers another content change. We wait two animation frames to give browsers time to propogate the event.
-// Frames stop in a hidden tab, hence the fallback time.
-const CLEAR_FRAMES = 2;
-const CLEAR_FALLBACK_MS = 250;
+// Hold each message until the next one replaces it or HOLD_MS passes. Screen
+// readers often get to the region after echoing the key that was pressed, and
+// clearing it any sooner means they find it empty.
+// To repeat the same message we empty the region and write it back two
+// animation frames later. One frame isn't always enough for the browser to
+// notice the region was empty. Frames stop in a hidden tab, hence the fallback time.
+const HOLD_MS = 4000;
+const REWRITE_FRAMES = 2;
+const REWRITE_FALLBACK_MS = 250;
 
 const DEFAULT_LEVEL = 0.5;
 const DEFAULT_VOLUME = 1;
@@ -73,7 +77,7 @@ export function createSpeech({ storage, defaultMode = null, idPrefix = 'speech' 
 	let nativeVoices = [];
 	let voicesPending = false;
 	let nativeSynced = false;
-	const pendingClears = new Map();
+	const pendingUpdates = new Map();
 	const voiceHandlers = new Set();
 	const warned = new Set();
 
@@ -83,33 +87,40 @@ export function createSpeech({ storage, defaultMode = null, idPrefix = 'speech' 
 		console.warn(`audiogame-utils: native speech ${key} failed: ${err?.message ?? err}`);
 	}
 
-	function cancelClear(region) {
-		const pending = pendingClears.get(region);
+	function cancelPending(region) {
+		const pending = pendingUpdates.get(region);
 		if (!pending) return;
 		if (pending.frame !== null) cancelAnimationFrame(pending.frame);
 		clearTimeout(pending.timer);
-		pendingClears.delete(region);
+		pendingUpdates.delete(region);
 	}
 
-	function scheduleClear(region) {
+	function schedule(region, delayMs, frames, action) {
 		const pending = { frame: null, timer: null };
-		pendingClears.set(region, pending);
+		pendingUpdates.set(region, pending);
 
-		function clear() {
-			cancelClear(region);
-			region.textContent = '';
+		function run() {
+			cancelPending(region);
+			action();
 		}
 
-		pending.timer = setTimeout(clear, CLEAR_FALLBACK_MS);
-		if (typeof requestAnimationFrame !== 'function') return;
+		pending.timer = setTimeout(run, delayMs);
+		if (frames === 0 || typeof requestAnimationFrame !== 'function') return;
 
-		let framesLeft = CLEAR_FRAMES;
+		let framesLeft = frames;
 		function step() {
 			framesLeft -= 1;
 			pending.frame = framesLeft > 0 ? requestAnimationFrame(step) : null;
-			if (framesLeft === 0) clear();
+			if (framesLeft === 0) run();
 		}
 		pending.frame = requestAnimationFrame(step);
+	}
+
+	function show(region, text) {
+		region.textContent = text;
+		schedule(region, HOLD_MS, 0, () => {
+			region.textContent = '';
+		});
 	}
 
 	function fallbackMode() {
@@ -221,9 +232,13 @@ export function createSpeech({ storage, defaultMode = null, idPrefix = 'speech' 
 	function speakAria(text, interrupt) {
 		init();
 		const region = interrupt ? assertiveRegion : politeRegion;
-		cancelClear(region);
-		region.textContent = text;
-		scheduleClear(region);
+		cancelPending(region);
+		if (region.textContent !== text) {
+			show(region, text);
+			return;
+		}
+		region.textContent = '';
+		schedule(region, REWRITE_FALLBACK_MS, REWRITE_FRAMES, () => show(region, text));
 	}
 
 	function speakTts(text, interrupt) {
@@ -242,7 +257,7 @@ export function createSpeech({ storage, defaultMode = null, idPrefix = 'speech' 
 	function clearRegions() {
 		for (const region of [politeRegion, assertiveRegion]) {
 			if (!region) continue;
-			cancelClear(region);
+			cancelPending(region);
 			region.textContent = '';
 		}
 	}
@@ -367,7 +382,7 @@ export function createSpeech({ storage, defaultMode = null, idPrefix = 'speech' 
 		},
 
 		dispose() {
-			for (const region of [...pendingClears.keys()]) cancelClear(region);
+			for (const region of [...pendingUpdates.keys()]) cancelPending(region);
 			voiceHandlers.clear();
 			synth()?.removeEventListener('voiceschanged', emitVoicesChanged);
 			politeRegion?.remove();

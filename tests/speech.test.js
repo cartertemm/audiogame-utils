@@ -126,11 +126,116 @@ describe('createSpeech: speak (aria)', () => {
 		expect(polite().textContent).toBe('');
 	});
 
-	test('clears region text after a frame so the same string can re-announce', async () => {
-		speech.speak('again');
-		expect(polite().textContent).toBe('again');
-		await new Promise(r => setTimeout(r, 200));
-		expect(polite().textContent).toBe('');
+	test('keeps the text until the hold time passes', () => {
+		vi.useFakeTimers();
+		try {
+			speech.speak('held');
+			vi.advanceTimersByTime(3900);
+			expect(polite().textContent).toBe('held');
+			vi.advanceTimersByTime(200);
+			expect(polite().textContent).toBe('');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test('a new message restarts the hold time', () => {
+		vi.useFakeTimers();
+		try {
+			speech.speak('first');
+			vi.advanceTimersByTime(3000);
+			speech.speak('second');
+			vi.advanceTimersByTime(3000);
+			expect(polite().textContent).toBe('second');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	describe('with manual animation frames', () => {
+		let frames;
+		let raf;
+		let caf;
+
+		function runFrame() {
+			const callbacks = [...frames.values()];
+			frames.clear();
+			for (const callback of callbacks) callback();
+		}
+
+		beforeEach(() => {
+			vi.useFakeTimers();
+			frames = new Map();
+			let nextId = 1;
+			raf = globalThis.requestAnimationFrame;
+			caf = globalThis.cancelAnimationFrame;
+			globalThis.requestAnimationFrame = callback => {
+				frames.set(nextId, callback);
+				return nextId++;
+			};
+			globalThis.cancelAnimationFrame = id => frames.delete(id);
+		});
+
+		afterEach(() => {
+			globalThis.requestAnimationFrame = raf;
+			globalThis.cancelAnimationFrame = caf;
+			vi.useRealTimers();
+		});
+
+		test('a repeat empties the region, then writes the text after two frames', () => {
+			speech.speak('again');
+			speech.speak('again');
+			expect(polite().textContent).toBe('');
+			runFrame();
+			expect(polite().textContent).toBe('');
+			runFrame();
+			expect(polite().textContent).toBe('again');
+		});
+
+		test('a rewritten repeat is held like a new message', () => {
+			speech.speak('again');
+			speech.speak('again');
+			runFrame();
+			runFrame();
+			vi.advanceTimersByTime(3900);
+			expect(polite().textContent).toBe('again');
+		});
+
+		test('a different message cancels a pending rewrite', () => {
+			speech.speak('again');
+			speech.speak('again');
+			speech.speak('other');
+			runFrame();
+			runFrame();
+			vi.advanceTimersByTime(300);
+			expect(polite().textContent).toBe('other');
+		});
+
+		test('stop cancels a pending rewrite', () => {
+			speech.speak('again');
+			speech.speak('again');
+			speech.stop();
+			runFrame();
+			runFrame();
+			vi.advanceTimersByTime(300);
+			expect(polite().textContent).toBe('');
+		});
+
+		test('a repeat after the hold time is written at once', () => {
+			speech.speak('again');
+			vi.advanceTimersByTime(4100);
+			speech.speak('again');
+			expect(polite().textContent).toBe('again');
+		});
+
+		test('a repeat on the assertive region is rewritten too', () => {
+			speech.speak('alert', true);
+			speech.speak('alert', true);
+			expect(assertive().textContent).toBe('');
+			runFrame();
+			runFrame();
+			expect(assertive().textContent).toBe('alert');
+		});
 	});
 
 	test('keeps the text past a frame when speak runs outside an input handler', () => {
@@ -144,14 +249,15 @@ describe('createSpeech: speak (aria)', () => {
 		}
 	});
 
-	test('clears with a timer when animation frames never fire', () => {
+	test('rewrites a repeat with a timer when animation frames never fire', () => {
 		vi.useFakeTimers();
 		const raf = globalThis.requestAnimationFrame;
 		globalThis.requestAnimationFrame = () => 1;
 		try {
 			speech.speak('hidden tab');
+			speech.speak('hidden tab');
 			vi.advanceTimersByTime(300);
-			expect(polite().textContent).toBe('');
+			expect(polite().textContent).toBe('hidden tab');
 		} finally {
 			globalThis.requestAnimationFrame = raf;
 			vi.useRealTimers();
